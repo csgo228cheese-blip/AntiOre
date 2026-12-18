@@ -7,6 +7,10 @@ protected surface band, ores reached by AntiCore's line-of-sight ray tracing and
 backfill stay real. It is the ore module of the ServerDev stack and a **GPLv3** alternative to
 Orebfuscator's ore pass.
 
+Related: [AntiBaritone](https://github.com/csgo228cheese-blip/AntiBaritone) — Baritone and
+pathfinding-automation detection on the same PacketEvents runtime (standalone; not part of the
+visibility pipeline).
+
 ## License and Orebfuscator
 
 AntiOre is licensed under the **GNU General Public License v3.0** (see `LICENSE`). It is an
