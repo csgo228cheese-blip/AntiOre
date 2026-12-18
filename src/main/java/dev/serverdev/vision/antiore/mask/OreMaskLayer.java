@@ -1,0 +1,395 @@
+package dev.serverdev.vision.antiore.mask;
+
+import com.github.retrooper.packetevents.protocol.player.ClientVersion;
+import com.github.retrooper.packetevents.protocol.world.chunk.BaseChunk;
+import com.github.retrooper.packetevents.protocol.world.chunk.Column;
+import com.github.retrooper.packetevents.protocol.world.chunk.LightData;
+import com.github.retrooper.packetevents.protocol.world.chunk.impl.v_1_18.Chunk_v1_18;
+import com.github.retrooper.packetevents.protocol.world.chunk.palette.DataPalette;
+import com.github.retrooper.packetevents.protocol.world.chunk.palette.GlobalPalette;
+import com.github.retrooper.packetevents.protocol.world.chunk.palette.Palette;
+import dev.serverdev.vision.anticore.api.ChunkMaskLayer;
+import dev.serverdev.vision.anticore.api.MaskedChunk;
+import dev.serverdev.vision.antiore.config.PluginConfig;
+import dev.serverdev.vision.core.mask.ChunkMasker;
+import dev.serverdev.vision.core.visibility.PlayerVisibility;
+import dev.serverdev.vision.core.world.ChunkData;
+import dev.serverdev.vision.core.world.WorldData;
+import org.bukkit.GameMode;
+import org.bukkit.World;
+import org.bukkit.entity.Player;
+
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.LongAdder;
+import java.util.logging.Logger;
+
+/**
+ * Replaces ores the player cannot see with the surrounding rock. Visible ores
+ * and ores in the protected surface band stay real, matching AntiFreecam's
+ * surface policy.
+ */
+public final class OreMaskLayer implements ChunkMaskLayer {
+    private static final int ORE_TABLE_SIZE = 1 << 17;
+
+    private final ClientVersion version;
+    private final Logger logger;
+    private volatile PluginConfig config;
+    private boolean[] oreFlags = new boolean[ORE_TABLE_SIZE];
+    private Set<Integer> extraOres = Set.of();
+    private int fillOverride = -1;
+    private final int stone;
+    private final int deepslate;
+    private final int netherrack;
+    private final int endStone;
+
+    private final Map<UUID, Map<Long, ChunkOres>> cache = new ConcurrentHashMap<>();
+    private final LongAdder chunksWithOres = new LongAdder();
+    private final LongAdder oresHidden = new LongAdder();
+
+    public OreMaskLayer(ClientVersion version, PluginConfig config, Logger logger) {
+        this.version = version;
+        this.logger = logger;
+        int stoneId = resolveBlock("stone", -1);
+        this.stone = stoneId > 0 ? stoneId : 1;
+        int deepslateId = resolveBlock("deepslate", -1);
+        this.deepslate = deepslateId > 0 ? deepslateId : this.stone;
+        int netherrackId = resolveBlock("netherrack", -1);
+        this.netherrack = netherrackId > 0 ? netherrackId : this.stone;
+        int endStoneId = resolveBlock("end_stone", -1);
+        this.endStone = endStoneId > 0 ? endStoneId : this.stone;
+        reload(config);
+    }
+
+    public void reload(PluginConfig newConfig) {
+        this.config = newConfig;
+        java.util.Set<com.github.retrooper.packetevents.protocol.world.states.type.StateType> types = new HashSet<>();
+        int resolved = 0;
+        for (String name : newConfig.ores()) {
+            com.github.retrooper.packetevents.protocol.world.states.type.StateType type = resolveType(name);
+            if (type == null) {
+                logger.warning("Unknown ore material '" + name + "'; ignored");
+                continue;
+            }
+            types.add(type);
+            resolved++;
+        }
+        if (resolved == 0 && !newConfig.ores().isEmpty()) {
+            logger.warning("No configured ore materials could be resolved; ore hiding is inactive");
+        }
+        boolean[] flags = new boolean[ORE_TABLE_SIZE];
+        Set<Integer> extra = new HashSet<>();
+        for (int id = 1; id < 65536; id++) {
+            com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState state;
+            try {
+                state = com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState
+                        .getByGlobalId(version, id, false);
+            } catch (Throwable ignored) {
+                continue;
+            }
+            if (state == null || state.getType() == null || !types.contains(state.getType())) {
+                continue;
+            }
+            if (id < flags.length) {
+                flags[id] = true;
+            } else {
+                extra.add(id);
+            }
+        }
+        this.oreFlags = flags;
+        this.extraOres = Set.copyOf(extra);
+        String material = newConfig.fillMaterial();
+        this.fillOverride = material == null || material.equalsIgnoreCase("AUTO") ? -1
+                : resolveBlock(material, -1);
+        logger.info("AntiOre resolved " + resolved + "/" + newConfig.ores().size()
+                + " ores, fillOverride=" + fillOverride + " stone=" + stone + " deepslate=" + deepslate);
+        cache.clear();
+    }
+
+    private com.github.retrooper.packetevents.protocol.world.states.type.StateType resolveType(String name) {
+        org.bukkit.Material material = org.bukkit.Material.matchMaterial(
+                name.contains(":") ? name : "minecraft:" + name);
+        if (material == null || !material.isBlock() || material.isAir()) {
+            return null;
+        }
+        try {
+            var state = io.github.retrooper.packetevents.util.SpigotConversionUtil
+                    .fromBukkitBlockData(material.createBlockData());
+            return state == null ? null : state.getType();
+        } catch (Throwable error) {
+            return null;
+        }
+    }
+
+    private int resolveBlock(String name, int fallback) {
+        org.bukkit.Material material = org.bukkit.Material.matchMaterial(
+                name.contains(":") ? name : "minecraft:" + name);
+        if (material == null || !material.isBlock() || material.isAir()) {
+            return fallback;
+        }
+        try {
+            var state = io.github.retrooper.packetevents.util.SpigotConversionUtil
+                    .fromBukkitBlockData(material.createBlockData());
+            return state == null ? fallback : state.getGlobalId();
+        } catch (Throwable error) {
+            return fallback;
+        }
+    }
+
+    @Override
+    public int order() {
+        return 100;
+    }
+
+    @Override
+    public boolean enabled(World world) {
+        PluginConfig current = config;
+        return current.enabled() && current.worldEnabled(world.getName());
+    }
+
+    @Override
+    public MaskedChunk mask(Player player, ChunkData data, Column column, LightData light,
+                            PlayerVisibility visibility) {
+        World world = player.getWorld();
+        if (!enabled(world) || player.getGameMode() == GameMode.SPECTATOR
+                || player.hasPermission("antiore.bypass")) {
+            return new MaskedChunk(column, light);
+        }
+        ChunkOres ores = cache.computeIfAbsent(world.getUID(), id -> new ConcurrentHashMap<>())
+                .computeIfAbsent(WorldData.chunkKey(data.chunkX(), data.chunkZ()), key -> new ChunkOres());
+        if (!ores.indexed()) {
+            ores.index(this, column, data);
+        }
+        if (ores.count == 0) {
+            return new MaskedChunk(column, light);
+        }
+        Column base = ores.base(this, world, column, data);
+        if (visibility == null || !visibility.hasVisibilityInChunk(data.chunkX(), data.chunkZ())) {
+            return new MaskedChunk(base, light);
+        }
+        return new MaskedChunk(ores.reveal(this, data, base, visibility), light);
+    }
+
+    @Override
+    public void onBlockChange(World world, int x, int y, int z) {
+        Map<Long, ChunkOres> worldCache = cache.get(world.getUID());
+        if (worldCache != null) {
+            worldCache.remove(WorldData.chunkKey(x >> 4, z >> 4));
+        }
+    }
+
+    @Override
+    public void onChunkUnload(World world, int chunkX, int chunkZ) {
+        Map<Long, ChunkOres> worldCache = cache.get(world.getUID());
+        if (worldCache != null) {
+            worldCache.remove(WorldData.chunkKey(chunkX, chunkZ));
+        }
+    }
+
+    @Override
+    public void onWorldUnload(World world) {
+        cache.remove(world.getUID());
+    }
+
+    boolean isOre(int stateId) {
+        if (stateId >= 0 && stateId < oreFlags.length) {
+            return oreFlags[stateId];
+        }
+        return extraOres.contains(stateId);
+    }
+
+    private int fillFor(World world, int y) {
+        if (fillOverride > 0) {
+            return fillOverride;
+        }
+        return switch (world.getEnvironment()) {
+            case NETHER -> netherrack;
+            case THE_END -> endStone;
+            default -> y < 0 ? deepslate : stone;
+        };
+    }
+
+    public long chunksWithOres() {
+        return chunksWithOres.sum();
+    }
+
+    public long oresHidden() {
+        return oresHidden.sum();
+    }
+
+    public long cachedChunks() {
+        long total = 0;
+        for (Map<Long, ChunkOres> map : cache.values()) {
+            total += map.size();
+        }
+        return total;
+    }
+
+    private static final class ChunkOres {
+        private int[] sections = new int[64];
+        private int[] positions = new int[64];
+        private int[] states = new int[64];
+        private int count;
+        private boolean indexed;
+        private int chunkX;
+        private int chunkZ;
+        private int minSectionY;
+        private volatile Column base;
+
+        boolean indexed() {
+            return indexed;
+        }
+
+        synchronized void index(OreMaskLayer owner, Column column, ChunkData data) {
+            if (indexed) {
+                return;
+            }
+            chunkX = data.chunkX();
+            chunkZ = data.chunkZ();
+            minSectionY = data.minSectionY();
+            data.lockSections();
+            try {
+                BaseChunk[] chunks = column.getChunks();
+                for (int i = 0; i < chunks.length; i++) {
+                    BaseChunk chunk = chunks[i];
+                    if (chunk == null || chunk.isEmpty() || !mayContainOre(owner, chunk)) {
+                        continue;
+                    }
+                    for (int y = 0; y < 16; y++) {
+                        for (int z = 0; z < 16; z++) {
+                            for (int x = 0; x < 16; x++) {
+                                int id = chunk.getBlockId(x, y, z);
+                                if (owner.isOre(id)) {
+                                    append(i, (y << 8) | (z << 4) | x, id);
+                                }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                data.unlockSections();
+            }
+            indexed = true;
+            if (count > 0) {
+                owner.chunksWithOres.increment();
+            }
+        }
+
+        private static boolean mayContainOre(OreMaskLayer owner, BaseChunk chunk) {
+            if (!(chunk instanceof Chunk_v1_18 modern)) {
+                return true;
+            }
+            DataPalette data = modern.getChunkData();
+            if (data == null || data.palette == null) {
+                return true;
+            }
+            Palette palette = data.palette;
+            if (palette instanceof GlobalPalette) {
+                return true;
+            }
+            int size = palette.size();
+            for (int i = 0; i < size; i++) {
+                if (owner.isOre(palette.idToState(i))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void append(int section, int position, int state) {
+            if (count == sections.length) {
+                int size = sections.length * 2;
+                sections = java.util.Arrays.copyOf(sections, size);
+                positions = java.util.Arrays.copyOf(positions, size);
+                states = java.util.Arrays.copyOf(states, size);
+            }
+            sections[count] = section;
+            positions[count] = position;
+            states[count] = state;
+            count++;
+        }
+
+        Column base(OreMaskLayer owner, World world, Column column, ChunkData data) {
+            Column existing = base;
+            if (existing != null) {
+                return existing;
+            }
+            synchronized (this) {
+                if (base != null) {
+                    return base;
+                }
+                if (count == 0) {
+                    base = column;
+                    return column;
+                }
+                BaseChunk[] result = column.getChunks().clone();
+                BaseChunk[] copies = new BaseChunk[result.length];
+                int layers = owner.config.surfaceLayers();
+                for (int i = 0; i < count; i++) {
+                    int section = sections[i];
+                    int pos = positions[i];
+                    int lx = pos & 15;
+                    int lz = (pos >> 4) & 15;
+                    int y = ((minSectionY + section) << 4) | ((pos >> 8) & 15);
+                    if (!OreRules.shouldHide(y, data.surfaceY(lx, lz), layers, false)) {
+                        continue;
+                    }
+                    if (copies[section] == null) {
+                        copies[section] = ChunkMasker.copySection(result[section], owner.version);
+                    }
+                    copies[section].set(lx, (pos >> 8) & 15, lz, owner.fillFor(world, y));
+                    owner.oresHidden.increment();
+                }
+                for (int i = 0; i < copies.length; i++) {
+                    if (copies[i] != null) {
+                        result[i] = copies[i];
+                    }
+                }
+                base = ChunkMasker.rebuildColumn(column, result, column.getTileEntities());
+                return base;
+            }
+        }
+
+        Column reveal(OreMaskLayer owner, ChunkData data, Column base, PlayerVisibility visibility) {
+            if (count == 0) {
+                return base;
+            }
+            BaseChunk[] result = base.getChunks().clone();
+            BaseChunk[] copies = new BaseChunk[result.length];
+            int layers = owner.config.surfaceLayers();
+            boolean any = false;
+            for (int i = 0; i < count; i++) {
+                int section = sections[i];
+                int pos = positions[i];
+                int lx = pos & 15;
+                int lz = (pos >> 4) & 15;
+                int y = ((minSectionY + section) << 4) | ((pos >> 8) & 15);
+                if (!OreRules.shouldHide(y, data.surfaceY(lx, lz), layers, false)) {
+                    continue;
+                }
+                int worldX = (chunkX << 4) | lx;
+                int worldZ = (chunkZ << 4) | lz;
+                if (!visibility.isVisible(worldX, y, worldZ)) {
+                    continue;
+                }
+                if (copies[section] == null) {
+                    copies[section] = ChunkMasker.copySection(result[section], owner.version);
+                }
+                copies[section].set(lx, (pos >> 8) & 15, lz, states[i]);
+                any = true;
+            }
+            if (!any) {
+                return base;
+            }
+            for (int i = 0; i < copies.length; i++) {
+                if (copies[i] != null) {
+                    result[i] = copies[i];
+                }
+            }
+            return ChunkMasker.rebuildColumn(base, result, base.getTileEntities());
+        }
+    }
+}

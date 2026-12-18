@@ -1,0 +1,23 @@
+name: AntiOre
+version: '${project.version}'
+main: dev.serverdev.vision.antiore.AntiOrePlugin
+api-version: '1.21'
+description: Ray-traced ore hiding for Paper, built on AntiCore.
+authors: [ServerDev]
+dependencies:
+  server:
+    packetevents:
+      load: BEFORE
+      required: true
+      join-classpath: true
+    AntiCore:
+      load: BEFORE
+      required: true
+      join-classpath: true
+permissions:
+  antiore.admin:
+    description: Allows reloading and inspecting AntiOre.
+    default: op
+  antiore.bypass:
+    description: Skips ore hiding for this player.
+    default: false

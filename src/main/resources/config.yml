@@ -1,0 +1,44 @@
+# AntiOre configuration
+# config-version is managed by the plugin. Do not change it manually.
+config-version: 1
+
+enabled: true
+
+# The top N blocks of every column stay real, matching AntiFreecam. Ores in
+# this band are never replaced.
+surface-layers: 5
+
+# Materials that are treated as ores. They are hidden unless the player has a
+# line of sight to them (AntiCore visibility) or they sit in the surface band.
+ores:
+  - coal_ore
+  - deepslate_coal_ore
+  - iron_ore
+  - deepslate_iron_ore
+  - copper_ore
+  - deepslate_copper_ore
+  - gold_ore
+  - deepslate_gold_ore
+  - redstone_ore
+  - deepslate_redstone_ore
+  - emerald_ore
+  - deepslate_emerald_ore
+  - lapis_ore
+  - deepslate_lapis_ore
+  - diamond_ore
+  - deepslate_diamond_ore
+  - nether_gold_ore
+  - nether_quartz_ore
+  - ancient_debris
+
+# Replacement material: AUTO or a material name.
+# AUTO uses deepslate below Y=0 and stone above in the overworld, netherrack in
+# the nether and end stone in the end.
+fill-material: AUTO
+
+worlds:
+  world: true
+  world_nether: true
+  world_the_end: true
+
+debug: false

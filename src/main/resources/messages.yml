@@ -1,0 +1,10 @@
+prefix: "<gray>[<aqua>AntiOre</aqua>]</gray> "
+command:
+  no-permission: "<red>You do not have permission to use this command."
+  unknown: "<red>Unknown subcommand. Use /antiore status|reload."
+  reloaded: "<green>Configuration reloaded in <white><time> ms</white>."
+  status:
+    header: "<gray>AntiOre status</gray>"
+    line: "<gray><key>:</gray> <white><value></white>"
+  debug-on: "<green>Debug logging enabled."
+  debug-off: "<gray>Debug logging disabled."
