@@ -6,10 +6,17 @@
 
     <groupId>dev.serverdev.vision</groupId>
     <artifactId>antiore</artifactId>
-    <version>1.0.0</version>
+    <version>2.0.0</version>
     <packaging>jar</packaging>
     <name>AntiOre</name>
     <description>Ray-traced ore hiding for Paper, built on AntiCore</description>
+    <licenses>
+        <license>
+            <name>GNU General Public License v3.0</name>
+            <url>https://www.gnu.org/licenses/gpl-3.0.html</url>
+            <distribution>repo</distribution>
+        </license>
+    </licenses>
 
     <properties>
         <maven.compiler.release>21</maven.compiler.release>
@@ -54,7 +61,7 @@
         <dependency>
             <groupId>com.github.csgo228cheese-blip</groupId>
             <artifactId>anticore</artifactId>
-            <version>1.0.2</version>
+            <version>1.1.0</version>
             <scope>provided</scope>
         </dependency>
         <dependency>

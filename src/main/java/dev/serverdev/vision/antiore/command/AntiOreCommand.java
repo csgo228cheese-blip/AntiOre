@@ -39,6 +39,9 @@ public final class AntiOreCommand implements BasicCommand {
                 line(sender, "enabled", Boolean.toString(plugin.config().enabled()));
                 line(sender, "ores configured", Integer.toString(plugin.config().ores().size()));
                 line(sender, "surface layers", Integer.toString(plugin.config().surfaceLayers()));
+                line(sender, "replacement mode", plugin.config().replacements().mode().name()
+                        + (plugin.config().replacements().layer() ? " (layer)" : ""));
+                line(sender, "random block lists", Integer.toString(plugin.config().replacements().randomBlocks().size()));
                 line(sender, "cached chunks", Long.toString(plugin.layer().cachedChunks()));
                 line(sender, "chunks with ores", Long.toString(plugin.layer().chunksWithOres()));
                 line(sender, "ores hidden", Long.toString(plugin.layer().oresHidden()));

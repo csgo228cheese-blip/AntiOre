@@ -23,7 +23,12 @@ import org.bukkit.GameMode;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -45,6 +50,10 @@ public final class OreMaskLayer implements ChunkMaskLayer {
     private boolean[] oreFlags = new boolean[ORE_TABLE_SIZE];
     private Set<Integer> extraOres = Set.of();
     private int fillOverride = -1;
+    private PluginConfig.Replacements replacements =
+            new PluginConfig.Replacements(PluginConfig.ReplacementMode.FILL, false, List.of());
+    private List<ResolvedList> resolvedLists = List.of();
+    private final Map<String, ReplacementTable> replacementTables = new ConcurrentHashMap<>();
     private final int stone;
     private final int deepslate;
     private final int netherrack;
@@ -108,9 +117,148 @@ public final class OreMaskLayer implements ChunkMaskLayer {
         String material = newConfig.fillMaterial();
         this.fillOverride = material == null || material.equalsIgnoreCase("AUTO") ? -1
                 : resolveBlock(material, -1);
+        this.replacements = newConfig.replacements() == null
+                ? new PluginConfig.Replacements(PluginConfig.ReplacementMode.FILL, false, List.of())
+                : newConfig.replacements();
+        List<ResolvedList> resolvedRandom = new ArrayList<>();
+        for (PluginConfig.RandomBlockList list : replacements.randomBlocks()) {
+            int[] states = new int[list.blocks().size()];
+            int[] weights = new int[list.blocks().size()];
+            int n = 0;
+            for (PluginConfig.WeightedEntry entry : list.blocks()) {
+                int stateId = resolveBlock(entry.material(), -1);
+                if (stateId <= 0) {
+                    logger.warning("replacements.random-blocks '" + list.name()
+                            + "': unknown material '" + entry.material() + "'; ignored");
+                    continue;
+                }
+                states[n] = stateId;
+                weights[n] = entry.weight();
+                n++;
+            }
+            if (n == 0) {
+                logger.warning("replacements.random-blocks '" + list.name() + "' has no resolvable blocks; ignored");
+                continue;
+            }
+            if (n != states.length) {
+                states = Arrays.copyOf(states, n);
+                weights = Arrays.copyOf(weights, n);
+            }
+            resolvedRandom.add(new ResolvedList(list.name(), list.worlds(), list.minY(), list.maxY(), states, weights));
+        }
+        this.resolvedLists = List.copyOf(resolvedRandom);
+        this.replacementTables.clear();
         logger.info("AntiOre resolved " + resolved + "/" + newConfig.ores().size()
-                + " ores, fillOverride=" + fillOverride + " stone=" + stone + " deepslate=" + deepslate);
+                + " ores, fillOverride=" + fillOverride + " stone=" + stone + " deepslate=" + deepslate
+                + ", replacements=" + replacements.mode() + (replacements.layer() ? "/layer" : "")
+                + ", randomLists=" + resolvedLists.size());
         cache.clear();
+    }
+
+    /** One configured random replacement list with resolved default block-state ids. */
+    private record ResolvedList(String name, Set<String> worlds, int minY, int maxY, int[] states, int[] weights) {
+    }
+
+    /** Per-world height-indexed replacement pickers (Orebfuscator randomBlocks height resolution). */
+    private static final class ReplacementTable {
+        final long salt;
+        final int minY;
+        final ReplacementPicker[] pickers;
+
+        ReplacementTable(long salt, int minY, ReplacementPicker[] pickers) {
+            this.salt = salt;
+            this.minY = minY;
+            this.pickers = pickers;
+        }
+
+        ReplacementPicker at(int y) {
+            int index = y - minY;
+            if (index < 0 || index >= pickers.length) {
+                return null;
+            }
+            return pickers[index];
+        }
+    }
+
+    private ReplacementTable buildReplacementTable(String worldName) {
+        String lower = worldName.toLowerCase(Locale.ROOT);
+        List<ResolvedList> matching = new ArrayList<>();
+        int minY = Integer.MAX_VALUE;
+        int maxY = Integer.MIN_VALUE;
+        for (ResolvedList list : resolvedLists) {
+            boolean worldMatches = list.worlds().isEmpty() || list.worlds().contains("*")
+                    || list.worlds().contains(lower);
+            if (!worldMatches) {
+                continue;
+            }
+            matching.add(list);
+            if (list.minY() < minY) minY = list.minY();
+            if (list.maxY() > maxY) maxY = list.maxY();
+        }
+        if (matching.isEmpty() || minY > maxY) {
+            return null;
+        }
+        // Clamp the table to Minecraft's possible world height to keep a misconfigured range harmless.
+        minY = Math.max(-2048, minY);
+        maxY = Math.min(2047, maxY);
+        if (minY > maxY) {
+            return null;
+        }
+        ReplacementPicker[] pickers = new ReplacementPicker[maxY - minY + 1];
+        if (matching.size() == 1) {
+            ResolvedList only = matching.get(0);
+            ReplacementPicker picker = new ReplacementPicker(only.states(), only.weights());
+            Arrays.fill(pickers, picker);
+        } else {
+            for (int y = minY; y <= maxY; y++) {
+                LinkedHashMap<Integer, Integer> merged = new LinkedHashMap<>();
+                for (ResolvedList list : matching) {
+                    if (y < list.minY() || y > list.maxY()) {
+                        continue;
+                    }
+                    int[] states = list.states();
+                    int[] weights = list.weights();
+                    for (int i = 0; i < states.length; i++) {
+                        merged.merge(states[i], weights[i], Integer::sum);
+                    }
+                }
+                if (merged.isEmpty()) {
+                    continue;
+                }
+                int[] states = new int[merged.size()];
+                int[] weights = new int[merged.size()];
+                int i = 0;
+                for (Map.Entry<Integer, Integer> entry : merged.entrySet()) {
+                    states[i] = entry.getKey();
+                    weights[i] = entry.getValue();
+                    i++;
+                }
+                pickers[y - minY] = new ReplacementPicker(states, weights);
+            }
+        }
+        long salt = (long) worldName.hashCode() * 0x9E3779B97F4A7C15L;
+        return new ReplacementTable(salt, minY, pickers);
+    }
+
+    /**
+     * Replacement state for one hidden ore block: the configured fill material in FILL mode, or
+     * a deterministic weighted random block in RANDOM mode (falling back to fill if no list
+     * matches the world/height).
+     */
+    private int replacementFor(World world, int chunkX, int chunkZ, int x, int y, int z) {
+        PluginConfig.Replacements current = replacements;
+        if (current.mode() != PluginConfig.ReplacementMode.RANDOM || resolvedLists.isEmpty()) {
+            return fillFor(world, y);
+        }
+        ReplacementTable table = replacementTables.computeIfAbsent(world.getName(), this::buildReplacementTable);
+        ReplacementPicker picker = table == null ? null : table.at(y);
+        if (picker == null) {
+            return fillFor(world, y);
+        }
+        long hash = current.layer()
+                ? ReplacementPicker.hashLayer(chunkX, y, chunkZ, table.salt)
+                : ReplacementPicker.hashBlock(x, y, z, table.salt);
+        return picker.pick(hash);
     }
 
     private com.github.retrooper.packetevents.protocol.world.states.type.StateType resolveType(String name) {
@@ -378,7 +526,10 @@ public final class OreMaskLayer implements ChunkMaskLayer {
                     if (copies[section] == null) {
                         copies[section] = owner.copyCompact(result[section]);
                     }
-                    copies[section].set(lx, (pos >> 8) & 15, lz, owner.fillFor(world, y));
+                    int worldX = (chunkX << 4) | lx;
+                    int worldZ = (chunkZ << 4) | lz;
+                    copies[section].set(lx, (pos >> 8) & 15, lz,
+                            owner.replacementFor(world, chunkX, chunkZ, worldX, y, worldZ));
                     owner.oresHidden.increment();
                 }
                 for (int i = 0; i < copies.length; i++) {

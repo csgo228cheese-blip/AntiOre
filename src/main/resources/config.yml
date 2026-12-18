@@ -1,6 +1,6 @@
 # AntiOre configuration
-# config-version is managed by the plugin. Do not change it manually.
-config-version: 1
+# config-version is managed by the plugin. Do not edit it manually.
+config-version: 2
 
 enabled: true
 
@@ -31,10 +31,68 @@ ores:
   - nether_quartz_ore
   - ancient_debris
 
-# Replacement material: AUTO or a material name.
+# Replacement material used in FILL mode: AUTO or a material name.
 # AUTO uses deepslate below Y=0 and stone above in the overworld, netherrack in
 # the nether and end stone in the end.
 fill-material: AUTO
+
+# Orebfuscator-style replacement system (GPLv3, see README/NOTICE).
+# FILL   - every hidden ore becomes fill-material (previous behaviour).
+# RANDOM - every hidden ore becomes a weighted random block from random-blocks.
+replacements:
+  mode: FILL
+  # RANDOM only: Orebfuscator's layerObfuscation. When true, every block of the
+  # same Y layer in a chunk gets the same decoy block instead of per-block decoys.
+  layer: false
+  # Weighted random block lists with a Y range and optional world filter.
+  # "worlds" omitted/empty or ["*"] matches every world. Lists overlapping in
+  # world and Y are merged (weights add up). If no list matches a hidden ore,
+  # fill-material is used as a fallback.
+  random-blocks:
+    - name: overworld-stone
+      worlds: [world]
+      min-y: -5
+      max-y: 2031
+      blocks:
+        stone: 15
+        diamond_ore: 10
+        emerald_ore: 5
+        gold_ore: 5
+        iron_ore: 5
+        copper_ore: 5
+        coal_ore: 5
+        lapis_ore: 5
+        redstone_ore: 5
+    - name: overworld-deepslate
+      worlds: [world]
+      min-y: -64
+      max-y: -6
+      blocks:
+        deepslate: 15
+        deepslate_diamond_ore: 10
+        deepslate_emerald_ore: 5
+        deepslate_gold_ore: 5
+        deepslate_iron_ore: 5
+        deepslate_copper_ore: 5
+        deepslate_coal_ore: 5
+        deepslate_lapis_ore: 5
+        deepslate_redstone_ore: 5
+    - name: nether
+      worlds: [world_nether]
+      min-y: 0
+      max-y: 255
+      blocks:
+        netherrack: 6
+        nether_quartz_ore: 1
+        nether_gold_ore: 1
+        ancient_debris: 1
+    - name: end
+      worlds: [world_the_end]
+      min-y: 0
+      max-y: 255
+      blocks:
+        end_stone: 15
+        obsidian: 1
 
 worlds:
   world: true
