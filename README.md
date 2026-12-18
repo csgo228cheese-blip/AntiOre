@@ -49,7 +49,7 @@ mvn test
 
 ## Install
 
-1. Put `packetevents-spigot-2.15.0.jar`, `AntiCore-1.0.0.jar` and `AntiOre-1.0.0.jar` in `plugins/`.
+1. Put `packetevents-spigot-2.15.0.jar`, `AntiCore-1.0.1.jar` and `AntiOre-1.0.0.jar` in `plugins/`.
 2. Restart the server. `config.yml` is created on first start.
 3. Remove Orebfuscator if it was hiding the same ores; two plugins rewriting ore blocks fight over the
    same chunk packet. AntiOre does not use ProtocolLib.
@@ -78,3 +78,4 @@ Permission: `antiore.admin`. Bypass: `antiore.bypass` (default `false`).
 ## License
 
 MIT
+
