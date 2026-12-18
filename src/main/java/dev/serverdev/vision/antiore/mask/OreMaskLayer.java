@@ -7,7 +7,11 @@ import com.github.retrooper.packetevents.protocol.world.chunk.LightData;
 import com.github.retrooper.packetevents.protocol.world.chunk.impl.v_1_18.Chunk_v1_18;
 import com.github.retrooper.packetevents.protocol.world.chunk.palette.DataPalette;
 import com.github.retrooper.packetevents.protocol.world.chunk.palette.GlobalPalette;
+import com.github.retrooper.packetevents.protocol.world.chunk.palette.ListPalette;
 import com.github.retrooper.packetevents.protocol.world.chunk.palette.Palette;
+import com.github.retrooper.packetevents.protocol.world.chunk.palette.PaletteType;
+import com.github.retrooper.packetevents.protocol.world.chunk.palette.SingletonPalette;
+import com.github.retrooper.packetevents.protocol.world.chunk.storage.BitStorage;
 import dev.serverdev.vision.anticore.api.ChunkMaskLayer;
 import dev.serverdev.vision.anticore.api.MaskedChunk;
 import dev.serverdev.vision.antiore.config.PluginConfig;
@@ -122,6 +126,40 @@ public final class OreMaskLayer implements ChunkMaskLayer {
         } catch (Throwable error) {
             return null;
         }
+    }
+
+    /**
+     * Copies a section while preserving its compact local palette. Ore-bearing
+     * sections exist in every chunk at every depth; a global-palette copy would
+     * cost ~7.7 KB per section and dominate the heap at view distance 32.
+     */
+    private BaseChunk copyCompact(BaseChunk source) {
+        if (!(source instanceof Chunk_v1_18 chunk)) {
+            return ChunkMasker.copySection(source, version);
+        }
+        DataPalette data = chunk.getChunkData();
+        if (data == null || data.palette == null) {
+            return ChunkMasker.copySection(source, version);
+        }
+        Palette palette = data.palette;
+        DataPalette copyPalette;
+        if (palette instanceof SingletonPalette single) {
+            copyPalette = new DataPalette(new SingletonPalette(single.idToState(0)), null, PaletteType.CHUNK);
+        } else if (palette instanceof GlobalPalette) {
+            BitStorage storage = new BitStorage(15, 4096, data.storage.getData().clone());
+            copyPalette = new DataPalette(GlobalPalette.INSTANCE, storage, PaletteType.CHUNK);
+        } else {
+            int bits = palette.getBits();
+            int size = palette.size();
+            int[] states = new int[size];
+            for (int i = 0; i < size; i++) {
+                states[i] = palette.idToState(i);
+            }
+            BitStorage storage = new BitStorage(bits, 4096, data.storage.getData().clone());
+            copyPalette = new DataPalette(new ListPalette(bits, states), storage, PaletteType.CHUNK);
+        }
+        return new Chunk_v1_18(version, chunk.getBlockCount(), chunk.getFluidCount(),
+                copyPalette, chunk.getBiomeData());
     }
 
     private int resolveBlock(String name, int fallback) {
@@ -338,7 +376,7 @@ public final class OreMaskLayer implements ChunkMaskLayer {
                         continue;
                     }
                     if (copies[section] == null) {
-                        copies[section] = ChunkMasker.copySection(result[section], owner.version);
+                        copies[section] = owner.copyCompact(result[section]);
                     }
                     copies[section].set(lx, (pos >> 8) & 15, lz, owner.fillFor(world, y));
                     owner.oresHidden.increment();
@@ -376,7 +414,7 @@ public final class OreMaskLayer implements ChunkMaskLayer {
                     continue;
                 }
                 if (copies[section] == null) {
-                    copies[section] = ChunkMasker.copySection(result[section], owner.version);
+                    copies[section] = owner.copyCompact(result[section]);
                 }
                 copies[section].set(lx, (pos >> 8) & 15, lz, states[i]);
                 any = true;
