@@ -10,6 +10,7 @@ Orebfuscator's ore pass.
 Related: [AntiBaritone](https://github.com/csgo228cheese-blip/AntiBaritone) — Baritone and
 pathfinding-automation detection on the same PacketEvents runtime (standalone; not part of the
 visibility pipeline).
+ [AntiHide](https://github.com/csgo228cheese-blip/AntiHide) - client mod and translation-filter detection on the same runtime (standalone).
 
 ## License and Orebfuscator
 
